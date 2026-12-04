@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from pathlib import Path
 import os
 import uuid
+from pathlib import Path
 
 from dotenv import load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -114,9 +114,9 @@ def _run_loop(graph, project_root: str, thread_id: str | None = None) -> None:
         try:
             result = _stream_graph(graph, state, config)
         except KeyboardInterrupt:
-            print("\\nRun interrupted. Completed graph steps remain checkpointed.")
+            print("\nRun interrupted. Completed graph steps remain checkpointed.")
             continue
-        print(f"SpongeBob: {result.get('response', 'The run finished without a response.') }\\n")
+        print(f"SpongeBob: {result.get('response', 'The run finished without a response.')}\n")
 
 
 def main() -> None:
