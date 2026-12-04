@@ -5,7 +5,8 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.agent.state import AgentState
 from app.brain.understanding import understand_request
-from app.brain.requirements import analyze_requirements, get_decision_history
+from app.brain.requirements import analyze_requirements
+from app.memory.decision_history import DecisionHistory
 from app.brain.planner import create_architecture_plan
 from app.agent.implementation import execute_implementation
 from app.agent.validation import validate_execution
@@ -33,6 +34,7 @@ def route_request(state: AgentState):
 
 
 def requirements(state: AgentState):
+    history = DecisionHistory.from_records(state.get("decision_history", []))
     result = analyze_requirements(
         user_input=state["user_input"],
         project_type=state["project_type"],
@@ -42,8 +44,9 @@ def requirements(state: AgentState):
         inferences=state["inferences"],
         unknowns=state["unknowns"],
         blocking_unknowns=state["blocking_unknowns"],
+        history=history,
     )
-    return {**result, "decision_history": get_decision_history()}
+    return {**result, "decision_history": history.all()}
 
 
 def route_after_requirements(state: AgentState):
