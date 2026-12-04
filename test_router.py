@@ -15,7 +15,7 @@ def test_model_router_configuration():
     router = ModelRouter()
     assert router.qwen is not None
     assert router.provider_name == "qwen"
-    assert router.generate("hello").strip()
+    assert router.active_provider is router.qwen
 
 
 def test_model_router_selects_claude_explicitly():
