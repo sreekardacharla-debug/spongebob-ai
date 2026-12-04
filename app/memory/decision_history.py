@@ -15,8 +15,30 @@ class DecisionHistory:
     Stores important decisions made during a SpongeBob session.
     """
 
-    def __init__(self):
+    def __init__(self, records: list[dict] | None = None):
         self._records: list[DecisionRecord] = []
+        for record in records or []:
+            if not isinstance(record, dict):
+                raise ValueError("Decision history entries must be objects.")
+            decision = record.get("decision")
+            value = record.get("value")
+            source = record.get("source", "user")
+            timestamp = record.get("timestamp") or datetime.now().isoformat()
+            if not all(isinstance(item, str) and item for item in (
+                decision, value, source, timestamp
+            )):
+                raise ValueError("Decision history entries contain invalid fields.")
+            self._records.append(DecisionRecord(
+                decision=decision,
+                value=value,
+                source=source,
+                timestamp=timestamp,
+            ))
+
+    @classmethod
+    def from_records(cls, records: list[dict] | None) -> "DecisionHistory":
+        """Restore a decision history from JSON-serializable graph state."""
+        return cls(records or [])
 
     def add(
         self,
