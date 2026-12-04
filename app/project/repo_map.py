@@ -12,6 +12,7 @@ IGNORED_DIRS = {
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
     ".next", ".nuxt", "dist", "build", "coverage", ".idea", ".vscode",
     ".spongebob_snapshots", ".aws", ".ssh", ".azure", ".gnupg",
+    ".config", ".kube", ".docker", ".npm",
 }
 IGNORED_FILES = {
     ".env", ".env.local", ".env.development", ".env.production",
@@ -28,11 +29,11 @@ CODE_SUFFIXES = {
     ".java", ".kt", ".go", ".rs", ".cs", ".rb", ".php",
     ".swift", ".scala", ".sql",
 }
-MAX_FILES = 500
-MAX_FILE_BYTES = 512 * 1024
-MAX_TOTAL_BYTES = 4 * 1024 * 1024
-MAX_SYMBOLS_PER_FILE = 60
-MAX_IMPORTS_PER_FILE = 40
+MAX_FILES = 300
+MAX_FILE_BYTES = 256 * 1024
+MAX_TOTAL_BYTES = 1536 * 1024
+MAX_SYMBOLS_PER_FILE = 40
+MAX_IMPORTS_PER_FILE = 30
 
 
 def _is_ignored(relative: PurePosixPath) -> bool:
@@ -97,9 +98,14 @@ def build_repo_map(project_root: str, max_files: int = MAX_FILES) -> dict:
     if not root.exists() or not root.is_dir():
         raise NotADirectoryError(f"Repository root is not a directory: {root}")
 
+    if not isinstance(max_files, int) or isinstance(max_files, bool) or max_files < 1:
+        raise ValueError("max_files must be a positive integer.")
+
     entries = []
     skipped = {"ignored": 0, "oversized": 0, "unreadable": 0}
     total_bytes = 0
+    truncated = False
+    file_limit = min(max_files, MAX_FILES)
 
     for current, dirs, names in os.walk(root, followlinks=False):
         current_path = Path(current)
@@ -123,7 +129,8 @@ def build_repo_map(project_root: str, max_files: int = MAX_FILES) -> dict:
                 if size > MAX_FILE_BYTES:
                     skipped["oversized"] += 1
                     continue
-                if len(entries) >= min(max_files, MAX_FILES) or total_bytes + size > MAX_TOTAL_BYTES:
+                if len(entries) >= file_limit or total_bytes + size > MAX_TOTAL_BYTES:
+                    truncated = True
                     break
                 raw = local_path.read_bytes()
                 source = raw.decode("utf-8", errors="replace")
@@ -142,6 +149,8 @@ def build_repo_map(project_root: str, max_files: int = MAX_FILES) -> dict:
                 "imports": imports,
             })
             total_bytes += size
+        if truncated:
+            break
 
     entries.sort(key=lambda item: item["path"])
     return {
@@ -149,8 +158,9 @@ def build_repo_map(project_root: str, max_files: int = MAX_FILES) -> dict:
         "total_bytes": total_bytes,
         "files": entries,
         "skipped": skipped,
+        "truncated": truncated,
         "limits": {
-            "max_files": min(max_files, MAX_FILES),
+            "max_files": file_limit,
             "max_file_bytes": MAX_FILE_BYTES,
             "max_total_bytes": MAX_TOTAL_BYTES,
         },
