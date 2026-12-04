@@ -39,6 +39,9 @@ def validate_source_file(path: Path) -> tuple[bool, str | None]:
     except (OSError, UnicodeDecodeError) as exc:
         return False, f"Unable to read source file: {exc}"
 
+    language = {".py": "PYTHON", ".json": "JSON", ".toml": "TOML", ".xml": "XML"}.get(
+        suffix, suffix.lstrip(".").upper()
+    )
     try:
         if suffix == ".py":
             ast.parse(content, filename=str(path))
@@ -51,7 +54,7 @@ def validate_source_file(path: Path) -> tuple[bool, str | None]:
         else:
             return True, None
     except (SyntaxError, json.JSONDecodeError, tomllib.TOMLDecodeError, ET.ParseError) as exc:
-        return False, f"Invalid {suffix.lstrip('.').upper()} syntax: {exc}"
+        return False, f"Invalid {language} syntax: {exc}"
     return True, None
 
 def validate_execution(
