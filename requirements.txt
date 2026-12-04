@@ -8,3 +8,4 @@ langgraph
 langsmith
 snowflake-connector-python
 pytest
+langgraph-checkpoint-sqlite
