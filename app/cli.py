@@ -79,6 +79,12 @@ def _stream_graph(graph, state: dict, config: dict) -> dict:
     return dict(snapshot.values) if snapshot and snapshot.values else {}
 
 
+def _has_checkpointed_state(graph, config: dict) -> bool:
+    """Check whether a thread already has saved graph state."""
+    snapshot = graph.get_state(config)
+    return bool(snapshot and snapshot.values)
+
+
 def _run_loop(graph, project_root: str, thread_id: str | None = None) -> None:
     # A stable explicit id resumes a chosen thread; otherwise create a fresh
     # thread so separate CLI sessions never overwrite each other's history.
@@ -91,7 +97,10 @@ def _run_loop(graph, project_root: str, thread_id: str | None = None) -> None:
     print(f"Conversation thread: {thread_id}")
     print("Type 'exit' to stop.\n")
 
-    first_message = True
+    first_message = not _has_checkpointed_state(graph, config)
+    if not first_message:
+        print("Resuming saved conversation state.\\n")
+
     while True:
         try:
             user_input = input("You: ").strip()
