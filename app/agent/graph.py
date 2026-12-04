@@ -12,6 +12,7 @@ from app.agent.validation import validate_execution
 from app.agent.diagnosis import diagnose_failure
 from app.agent.fix import create_fix_plan
 from app.agent.fix_executor import execute_fix_plan
+from app.agent.reviewer import review_implementation
 from app.project.inspector import inspect_project
 from app.project.repo_map import build_repo_map
 from app.project.environment import inspect_environment
@@ -87,12 +88,72 @@ def implementation(state: AgentState):
     }
 
 
+
+def review(state: AgentState):
+    enabled = os.environ.get("SPONGEBOB_ENABLE_CODE_REVIEW", "1").strip().lower()
+    if enabled in {"0", "false", "no", "off"}:
+        return {
+            "review_results": {
+                "status": "skipped",
+                "approved": True,
+                "severity": "none",
+                "summary": "Independent code review is disabled by configuration.",
+                "issues": [],
+            }
+        }
+
+    try:
+        result = review_implementation(
+            user_request=state["user_input"],
+            architecture_plan=state["architecture_plan"],
+            project_root=state["project_root"],
+            snapshot_path=state["snapshot_path"],
+            execution_results=state["execution_results"],
+            execution_errors=state["execution_errors"],
+        )
+    except Exception as exc:
+        result = {
+            "status": "error",
+            "approved": None,
+            "severity": "unknown",
+            "summary": f"Independent code review could not complete: {str(exc)[:1000]}",
+            "issues": [],
+        }
+
+    return {"review_results": result}
+
 def validation(state: AgentState):
     validation_results, validation_passed = validate_execution(
         project_root=state["project_root"],
         execution_results=state["execution_results"],
         execution_errors=state["execution_errors"],
     )
+    review_result = state.get("review_results") or {}
+    require_review = os.environ.get("SPONGEBOB_REQUIRE_CODE_REVIEW", "0").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    if review_result.get("status") == "completed":
+        review_passed = review_result.get("approved") is True
+        validation_results.append({
+            "stage": "independent_code_review",
+            "success": review_passed,
+            "severity": review_result.get("severity"),
+            "summary": review_result.get("summary", ""),
+            "issues": review_result.get("issues", []),
+            "reviewed_files": review_result.get("reviewed_files", []),
+            "review_provider": review_result.get("review_provider"),
+        })
+        validation_passed = validation_passed and review_passed
+    elif review_result.get("status") == "error":
+        validation_results.append({
+            "stage": "independent_code_review",
+            "success": not require_review,
+            "severity": "unknown",
+            "summary": review_result.get("summary", "Independent review failed."),
+            "issues": [],
+        })
+        validation_passed = validation_passed and not require_review
+
     check_command = os.environ.get("SPONGEBOB_SANDBOX_CHECK_COMMAND", "").strip()
     if check_command:
         setup_command = os.environ.get("SPONGEBOB_SANDBOX_SETUP_COMMAND", "").strip() or None
@@ -208,6 +269,7 @@ def build_graph(checkpointer=None):
         "requirements": requirements,
         "planner": planner,
         "implementation": implementation,
+        "review": review,
         "validation": validation,
         "diagnosis": diagnosis,
         "fix_planner": fix_planner,
@@ -222,7 +284,8 @@ def build_graph(checkpointer=None):
     graph.add_conditional_edges("understand", route_request, {"requirements": "requirements", "general": "general"})
     graph.add_conditional_edges("requirements", route_after_requirements, {"planner": "planner", END: END})
     graph.add_edge("planner", "implementation")
-    graph.add_edge("implementation", "validation")
+    graph.add_edge("implementation", "review")
+    graph.add_edge("review", "validation")
     graph.add_conditional_edges(
         "validation",
         route_after_validation,
@@ -234,7 +297,7 @@ def build_graph(checkpointer=None):
         {"fix_planner": "fix_planner", "restore": "restore_snapshot"},
     )
     graph.add_edge("fix_planner", "fix_executor")
-    graph.add_edge("fix_executor", "validation")
+    graph.add_edge("fix_executor", "review")
     graph.add_edge("restore_snapshot", END)
     graph.add_edge("promote_snapshot", END)
     graph.add_edge("general", END)
