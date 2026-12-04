@@ -9,7 +9,7 @@ SpongeBob AI is a cloud-first autonomous software-engineering assistant focused 
 - **Brain:** request understanding, progressive requirements analysis, decision history, architecture planning.
 - **Project awareness:** project and environment inspection before planning.
 - **Agent loop:** LangGraph orchestration for planning, implementation, validation, diagnosis, repair, restore, and snapshot promotion.
-- **Workspace safety:** project-bound filesystem operations, symlink traversal checks, and an opt-in host terminal adapter (not a sandbox).
+- **Workspace safety:** project-bound filesystem operations, symlink traversal checks, and isolated command execution through Vercel Sandbox Firecracker microVMs.
 - **Recovery:** Last-Known-Good snapshots before implementation changes.
 - **CLI:** terminal-first user interface with a local SQLite LangGraph checkpointer; the graph state survives CLI restarts.
 
@@ -45,4 +45,4 @@ For an expired AWS session, refresh the AWS login in the runtime and run the ver
 
 ## Current scope
 
-The project is intentionally being built in layers. Durable local SQLite checkpoints are implemented for the CLI, but production multi-user authentication/authorization, tamper-resistant audit logging, a true isolated terminal runner, managed production persistence, and additional model providers remain future work. The current terminal adapter is disabled by default and must not be treated as a sandbox.
+The project is intentionally being built in layers. The CLI has local SQLite checkpoints and Vercel Sandbox command execution. Production multi-user authentication/authorization, tamper-resistant audit logging, managed production persistence, and additional model providers remain future work. The host terminal backend is opt-in and is not a sandbox.
