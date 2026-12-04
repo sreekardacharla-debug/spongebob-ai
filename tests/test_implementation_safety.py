@@ -71,7 +71,7 @@ def test_implementation_preflight_prevents_partial_write_on_stale_hash(tmp_path,
     monkeypatch.setattr(
         implementation,
         "create_implementation_plan",
-        lambda **kwargs: {"operations": [
+        lambda *args, **kwargs: {"operations": [
             {"action": "create_file", "path": "created.py", "content": "print('new')\n"},
             {
                 "action": "update_file",
@@ -99,7 +99,7 @@ def test_implementation_executes_exact_replace_text(tmp_path, monkeypatch):
     monkeypatch.setattr(
         implementation,
         "create_implementation_plan",
-        lambda **kwargs: {"operations": [{
+        lambda *args, **kwargs: {"operations": [{
             "action": "replace_text",
             "path": "app.py",
             "old_text": "return 'hello'",
@@ -124,7 +124,7 @@ def test_implementation_refuses_ambiguous_replace_text(tmp_path, monkeypatch):
     monkeypatch.setattr(
         implementation,
         "create_implementation_plan",
-        lambda **kwargs: {"operations": [{
+        lambda *args, **kwargs: {"operations": [{
             "action": "replace_text",
             "path": "app.py",
             "old_text": "value = 1",
