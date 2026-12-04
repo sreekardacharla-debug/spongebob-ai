@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+
 from app.agent.graph import build_graph
 from app.core.startup import resolve_project_root
 
@@ -38,17 +42,15 @@ def _initial_state(user_input: str, project_root: str) -> dict:
     }
 
 
-def main() -> None:
-    project_root = resolve_project_root()
-    graph = build_graph()
+def _run_loop(graph, project_root: str) -> None:
     config = {"configurable": {"thread_id": "terminal-user-1"}}
 
     print("\nSpongeBob AI")
     print(f"Project workspace: {project_root}")
+    print("Checkpoint database: ~/.spongebob-ai/checkpoints.sqlite")
     print("Type 'exit' to stop.\n")
 
     first_message = True
-
     while True:
         try:
             user_input = input("You: ").strip()
@@ -58,19 +60,35 @@ def main() -> None:
 
         if not user_input:
             continue
-
         if user_input.lower() == "exit":
             print("Goodbye!")
             break
 
-        if first_message:
-            state = _initial_state(user_input, project_root)
-            first_message = False
-        else:
-            state = {"user_input": user_input}
+        state = (
+            _initial_state(user_input, project_root)
+            if first_message
+            else {"user_input": user_input}
+        )
+        first_message = False
 
         result = graph.invoke(state, config)
         print(f"SpongeBob: {result.get('response', '')}\n")
+
+
+def main() -> None:
+    project_root = resolve_project_root()
+    data_dir = Path.home() / ".spongebob-ai"
+    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        data_dir.chmod(0o700)
+    except OSError:
+        # Windows ACLs are managed by the operating system.
+        pass
+
+    database_path = data_dir / "checkpoints.sqlite"
+    with SqliteSaver.from_conn_string(str(database_path)) as checkpointer:
+        graph = build_graph(checkpointer=checkpointer)
+        _run_loop(graph, project_root)
 
 
 if __name__ == "__main__":
