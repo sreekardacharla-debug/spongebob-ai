@@ -128,6 +128,7 @@ def verify_graph() -> None:
         "requirements",
         "planner",
         "implementation",
+        "review",
         "validation",
         "diagnosis",
         "fix_planner",
