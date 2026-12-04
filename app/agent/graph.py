@@ -164,7 +164,7 @@ def general(state: AgentState):
     return {"response": "This request does not require project implementation."}
 
 
-def build_graph():
+def build_graph(checkpointer=None):
     graph = StateGraph(AgentState)
     for name, node in {
         "understand": understand,
@@ -201,4 +201,6 @@ def build_graph():
     graph.add_edge("restore_snapshot", END)
     graph.add_edge("promote_snapshot", END)
     graph.add_edge("general", END)
-    return graph.compile(checkpointer=MemorySaver())
+    if checkpointer is None:
+        checkpointer = MemorySaver()
+    return graph.compile(checkpointer=checkpointer)
