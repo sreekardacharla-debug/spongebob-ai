@@ -93,7 +93,12 @@ class TerminalTool:
                 "backend": "host",
             }
 
-    def run(self, command: str | list[str], timeout: int = 60) -> dict:
+    def run(
+        self,
+        command: str | list[str],
+        timeout: int = 60,
+        setup_command: str | list[str] | None = None,
+    ) -> dict:
         """Run argv in Vercel Sandbox by default; never silently fall back to host."""
         self._check_capability(Capability.TERMINAL_EXECUTE)
 
@@ -120,6 +125,15 @@ class TerminalTool:
 
         backend = os.environ.get(self.BACKEND_ENV, "vercel").strip().lower()
         if backend == "host":
+            if setup_command:
+                return {
+                    "command": argv,
+                    "return_code": None,
+                    "stdout": "",
+                    "stderr": "Setup commands are supported only by the Vercel Sandbox backend.",
+                    "success": False,
+                    "backend": "host",
+                }
             return self._host_run(argv, timeout)
         if backend != "vercel":
             return {
@@ -141,7 +155,7 @@ class TerminalTool:
                 workspace=str(self.workspace),
                 timeout=timeout,
                 allowed_domains=allowed_domains,
-            ).run(argv)
+            ).run(argv, setup_command=setup_command)
         except Exception as exc:
             return {
                 "command": argv,
