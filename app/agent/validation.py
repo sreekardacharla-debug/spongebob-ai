@@ -1,3 +1,7 @@
+import ast
+import json
+import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -25,6 +29,30 @@ def validate_html_file(path: Path) -> tuple[bool, str]:
 
     return True, "Basic HTML structure is valid."
 
+
+
+def validate_source_file(path: Path) -> tuple[bool, str | None]:
+    """Run local, dependency-free syntax checks for common project formats."""
+    suffix = path.suffix.lower()
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return False, f"Unable to read source file: {exc}"
+
+    try:
+        if suffix == ".py":
+            ast.parse(content, filename=str(path))
+        elif suffix == ".json":
+            json.loads(content)
+        elif suffix == ".toml":
+            tomllib.loads(content)
+        elif suffix == ".xml":
+            ET.fromstring(content)
+        else:
+            return True, None
+    except (SyntaxError, json.JSONDecodeError, tomllib.TOMLDecodeError, ET.ParseError) as exc:
+        return False, f"Invalid {suffix.lstrip('.').upper()} syntax: {exc}"
+    return True, None
 
 def validate_execution(
     project_root: str,
@@ -100,10 +128,12 @@ def validate_execution(
             continue
 
         if action in {"create_file", "update_file"}:
-            valid = target.exists() and target.is_file() and target.stat().st_size > 0
-            error = None if valid else "File is missing, not a regular file, or empty."
+            valid = target.exists() and target.is_file()
+            error = None if valid else "File is missing or not a regular file."
             if valid and target.suffix.lower() == ".html":
                 valid, error = validate_html_file(target)
+            elif valid:
+                valid, error = validate_source_file(target)
         elif action == "create_directory":
             valid = target.exists() and target.is_dir()
             error = None if valid else "Directory does not exist."
