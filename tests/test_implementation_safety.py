@@ -104,6 +104,7 @@ def test_implementation_executes_exact_replace_text(tmp_path, monkeypatch):
             "path": "app.py",
             "old_text": "return 'hello'",
             "new_text": "return 'welcome'",
+            "expected_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }]},
     )
 
@@ -129,6 +130,7 @@ def test_implementation_refuses_ambiguous_replace_text(tmp_path, monkeypatch):
             "path": "app.py",
             "old_text": "value = 1",
             "new_text": "value = 2",
+            "expected_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }]},
     )
 
