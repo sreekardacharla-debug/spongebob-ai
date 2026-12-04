@@ -1,3 +1,5 @@
+import os
+
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -13,6 +15,7 @@ from app.agent.fix_executor import execute_fix_plan
 from app.project.inspector import inspect_project
 from app.project.environment import inspect_environment
 from app.project.snapshot import ProjectSnapshot
+from app.tools.terminal import TerminalTool
 
 MAX_RETRIES = 2
 
@@ -88,6 +91,38 @@ def validation(state: AgentState):
         execution_results=state["execution_results"],
         execution_errors=state["execution_errors"],
     )
+    check_command = os.environ.get("SPONGEBOB_SANDBOX_CHECK_COMMAND", "").strip()
+    if check_command:
+        setup_command = os.environ.get("SPONGEBOB_SANDBOX_SETUP_COMMAND", "").strip() or None
+        try:
+            timeout = int(os.environ.get("SPONGEBOB_SANDBOX_TIMEOUT_SECONDS", "120"))
+            check_result = TerminalTool(state["project_root"]).run(
+                check_command,
+                timeout=timeout,
+                setup_command=setup_command,
+            )
+        except Exception as exc:
+            check_result = {
+                "success": False,
+                "stderr": str(exc),
+                "backend": "vercel-sandbox",
+            }
+
+        validation_results.append({
+            "stage": "sandbox_command",
+            "command": check_command,
+            "success": check_result.get("success") is True,
+            "return_code": check_result.get("return_code"),
+            "stdout": check_result.get("stdout", ""),
+            "stderr": check_result.get("stderr", ""),
+            "setup_return_code": check_result.get("setup_return_code"),
+            "setup_stderr": check_result.get("setup_stderr", ""),
+            "backend": check_result.get("backend"),
+            "files_changed": check_result.get("files_changed", []),
+            "sync_conflicts": check_result.get("sync_conflicts", []),
+        })
+        validation_passed = validation_passed and check_result.get("success") is True
+
     response = (
         "Implementation completed and validation passed."
         if validation_passed
