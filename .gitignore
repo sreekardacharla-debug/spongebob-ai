@@ -6,3 +6,11 @@ __pycache__/
 .vscode/
 datasets/
 *.swp
+.env.*
+!.env.example
+.spongebob_snapshots/
+.aws/
+.ssh/
+.azure/
+.gnupg/
+.config/

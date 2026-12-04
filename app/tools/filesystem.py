@@ -75,20 +75,40 @@ class FileSystemTool:
         self,
         path: str,
     ) -> Path:
+        """
+        Resolve a workspace-relative path and reject symlink traversal.
 
-        target = (
-            self.workspace / path
-        ).resolve()
+        This reduces accidental and straightforward symlink escapes. It is
+        not a substitute for descriptor-relative filesystem APIs in a
+        hostile multi-user environment; a local race is still possible.
+        """
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("Path must be a non-empty string.")
 
-        try:
-            target.relative_to(
-                self.workspace
+        relative = Path(path)
+        if relative.is_absolute() or any(part == ".." for part in relative.parts):
+            raise PermissionError(
+                f"Only workspace-relative paths are allowed: {path}"
             )
 
-        except ValueError:
+        candidate = self.workspace / relative
+        current = self.workspace
+        for part in relative.parts:
+            if part in {"", "."}:
+                continue
+            current = current / part
+            if current.is_symlink():
+                raise PermissionError(
+                    f"Symlink paths are not allowed in workspace operations: {path}"
+                )
+
+        target = candidate.resolve()
+        try:
+            target.relative_to(self.workspace)
+        except ValueError as exc:
             raise PermissionError(
                 f"Path is outside the allowed workspace: {path}"
-            )
+            ) from exc
 
         return target
 

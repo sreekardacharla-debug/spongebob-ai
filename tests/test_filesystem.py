@@ -225,3 +225,24 @@ def test_filesystem_checks_user_project_resource():
         filesystem.read_file(
             "secret.txt"
         )
+
+
+def test_symlink_escape_is_blocked(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("do not read", encoding="utf-8")
+    link = workspace / "outside-link.txt"
+    try:
+        link.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not available on this platform.")
+
+    filesystem = FileSystemTool(
+        str(workspace),
+        identity=owner_identity(),
+        project_id="portfolio",
+    )
+
+    with pytest.raises(PermissionError):
+        filesystem.read_file("outside-link.txt")
