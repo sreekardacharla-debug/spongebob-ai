@@ -64,9 +64,13 @@ class ProjectSnapshot:
 
     @classmethod
     def _is_excluded(cls, name: str) -> bool:
+        normalized = name.lower()
         return (
-            name in cls.EXCLUDED_NAMES
-            or any(fnmatchcase(name, pattern) for pattern in cls.EXCLUDED_GLOBS)
+            normalized in {item.lower() for item in cls.EXCLUDED_NAMES}
+            or any(
+                fnmatchcase(normalized, pattern.lower())
+                for pattern in cls.EXCLUDED_GLOBS
+            )
         )
 
     @staticmethod
