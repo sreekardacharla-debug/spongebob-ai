@@ -9,3 +9,8 @@ datasets/
 .env.*
 !.env.example
 .spongebob_snapshots/
+.aws/
+.ssh/
+.azure/
+.gnupg/
+.config/
