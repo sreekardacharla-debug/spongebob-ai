@@ -221,12 +221,8 @@ class VercelSandboxRunner:
 
         return changed, conflicts
 
-    def run(self, command: str | list[str]) -> dict:
-        if not self.workspace.exists() or not self.workspace.is_dir():
-            raise NotADirectoryError(f"Sandbox workspace does not exist: {self.workspace}")
-        if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or not 1 <= self.timeout <= 300:
-            raise ValueError("Sandbox timeout must be between 1 and 300 seconds.")
-
+    @staticmethod
+    def _argv(command: str | list[str]) -> list[str]:
         if isinstance(command, str):
             import shlex
             argv = shlex.split(command)
@@ -236,6 +232,20 @@ class VercelSandboxRunner:
             raise ValueError("command must be a non-empty string or argv list.")
         if not argv:
             raise ValueError("command cannot be empty.")
+        return argv
+
+    def run(
+        self,
+        command: str | list[str],
+        setup_command: str | list[str] | None = None,
+    ) -> dict:
+        if not self.workspace.exists() or not self.workspace.is_dir():
+            raise NotADirectoryError(f"Sandbox workspace does not exist: {self.workspace}")
+        if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or not 1 <= self.timeout <= 300:
+            raise ValueError("Sandbox timeout must be between 1 and 300 seconds.")
+
+        argv = self._argv(command)
+        setup_argv = self._argv(setup_command) if setup_command else None
 
         sandbox, network_policy_type = self._load_sdk()
         original_files = self._local_files()
@@ -247,23 +257,42 @@ class VercelSandboxRunner:
             persistent=False,
         ) as box:
             self._upload(box, original_files)
-            result = box.run_command(
-                argv[0],
-                argv[1:],
-                cwd="/vercel/sandbox/workspace",
-                kill_after=self.timeout,
-                capture_output=True,
-                check=False,
-            )
+            setup_result = None
+            if setup_argv:
+                setup_result = box.run_command(
+                    setup_argv[0],
+                    setup_argv[1:],
+                    cwd="/vercel/sandbox/workspace",
+                    kill_after=self.timeout,
+                    capture_output=True,
+                    check=False,
+                )
+
+            if setup_result is not None and setup_result.returncode != 0:
+                result = setup_result
+            else:
+                result = box.run_command(
+                    argv[0],
+                    argv[1:],
+                    cwd="/vercel/sandbox/workspace",
+                    kill_after=self.timeout,
+                    capture_output=True,
+                    check=False,
+                )
             remote_files = self._remote_files(box)
             changed, conflicts = self._sync_back(remote_files, original_files)
 
+        setup_failed = setup_result is not None and setup_result.returncode != 0
         return {
             "command": argv,
+            "setup_command": setup_argv,
+            "setup_return_code": setup_result.returncode if setup_result else None,
+            "setup_stdout": (setup_result.stdout or b"").decode("utf-8", errors="replace") if setup_result else "",
+            "setup_stderr": (setup_result.stderr or b"").decode("utf-8", errors="replace") if setup_result else "",
             "return_code": result.returncode,
             "stdout": (result.stdout or b"").decode("utf-8", errors="replace"),
             "stderr": (result.stderr or b"").decode("utf-8", errors="replace"),
-            "success": result.returncode == 0,
+            "success": not setup_failed and result.returncode == 0,
             "backend": "vercel-sandbox",
             "network": "deny-all" if not self.allowed_domains else "allow-list",
             "files_changed": changed,
