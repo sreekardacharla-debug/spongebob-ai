@@ -11,7 +11,7 @@ SpongeBob AI is a cloud-first autonomous software-engineering assistant focused 
 - **Agent loop:** LangGraph orchestration for planning, implementation, validation, diagnosis, repair, restore, and snapshot promotion.
 - **Workspace safety:** project-bound filesystem operations, symlink traversal checks, and an opt-in host terminal adapter (not a sandbox).
 - **Recovery:** Last-Known-Good snapshots before implementation changes.
-- **CLI:** terminal-first user interface. The current graph checkpointer is in-memory and does not survive process restarts.
+- **CLI:** terminal-first user interface with a local SQLite LangGraph checkpointer; the graph state survives CLI restarts.
 
 ## Run
 
@@ -29,7 +29,7 @@ python main.py
 
 ## Verify
 
-Run the complete verification suite:
+Run the complete verification suite (it includes a live AWS Bedrock request):
 
 ```bash
 python scripts/verify_all.py
@@ -45,4 +45,4 @@ For an expired AWS session, refresh the AWS login in the runtime and run the ver
 
 ## Current scope
 
-The project is intentionally being built in layers. Snowflake persistence, richer audit logging, production authentication, stronger terminal sandboxing, and additional model providers are extension points rather than claims that the current local prototype already provides those production guarantees.
+The project is intentionally being built in layers. Durable local SQLite checkpoints are implemented for the CLI, but production multi-user authentication/authorization, tamper-resistant audit logging, a true isolated terminal runner, managed production persistence, and additional model providers remain future work. The current terminal adapter is disabled by default and must not be treated as a sandbox.
