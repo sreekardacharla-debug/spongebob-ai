@@ -295,7 +295,15 @@ The JSON must have this structure:
     {{
       "action": "update_file",
       "path": "relative/path/to/existing/file",
-      "content": "complete new file content"
+      "content": "complete new file content",
+      "expected_sha256": "exact 64-character hash from editable_file_context"
+    }},
+    {{
+      "action": "replace_text",
+      "path": "relative/path/to/existing/file",
+      "old_text": "exact source text that occurs once",
+      "new_text": "replacement text",
+      "expected_sha256": "exact 64-character hash from editable_file_context"
     }},
     {{
       "action": "create_directory",
