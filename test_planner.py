@@ -16,7 +16,7 @@ def test_project_inspection(tmp_path):
     project_context = inspect_project(str(tmp_path))
 
     assert project_context is not None
-    assert project_context["root"] == str(tmp_path.resolve())
+    assert project_context["project_root"] == str(tmp_path.resolve())
     assert "main.py" in project_context["files"]
 
 
