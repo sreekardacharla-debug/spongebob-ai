@@ -1,7 +1,6 @@
 import os
 import shlex
 import subprocess
-from pathlib import Path
 
 from app.security.capabilities import Capability
 from app.security.capability_authorizer import CapabilityAuthorizer
@@ -9,19 +8,21 @@ from app.security.capability_request import CapabilityRequest
 from app.security.identity import Identity
 from app.security.policy_engine import PolicyEngine
 from app.security.resources import Resources
+from app.tools.vercel_sandbox_runner import VercelSandboxRunner
 
 
 class TerminalTool:
     """
-    Host terminal adapter for trusted local development only.
+    Command execution adapter.
 
-    This is NOT an operating-system sandbox. Host command execution is
-    disabled unless SPONGEBOB_ALLOW_UNSANDBOXED_TERMINAL=1 is explicitly set.
-    Production deployments should inject a real isolated runner (for example,
-    a disposable container or microVM) instead of enabling this adapter.
+    The default backend is Vercel Sandbox (Firecracker microVM). Host command
+    execution is a separate, explicit opt-in for trusted local development;
+    it is never used as an automatic fallback when the sandbox is unavailable.
     """
 
-    ENABLE_ENV = "SPONGEBOB_ALLOW_UNSANDBOXED_TERMINAL"
+    BACKEND_ENV = "SPONGEBOB_EXECUTION_BACKEND"
+    HOST_ENABLE_ENV = "SPONGEBOB_ALLOW_UNSANDBOXED_TERMINAL"
+    ALLOWED_DOMAINS_ENV = "SPONGEBOB_SANDBOX_ALLOWED_DOMAINS"
     MAX_TIMEOUT_SECONDS = 300
 
     def __init__(
@@ -30,8 +31,9 @@ class TerminalTool:
         identity: Identity | None = None,
         project_id: str = "default",
     ):
-        self.workspace = Path(workspace).expanduser().resolve()
+        from pathlib import Path
 
+        self.workspace = Path(workspace).expanduser().resolve()
         if identity is None:
             identity = Identity(user_id="owner", principal="owner")
 
@@ -49,44 +51,19 @@ class TerminalTool:
         )
         self.authorizer.check(request)
 
-    def run(self, command: str | list[str], timeout: int = 60) -> dict:
-        """Run a simple argv command; shell interpretation is never enabled."""
-        self._check_capability(Capability.TERMINAL_EXECUTE)
-
-        if os.environ.get(self.ENABLE_ENV) != "1":
+    def _host_run(self, argv: list[str], timeout: int) -> dict:
+        if os.environ.get(self.HOST_ENABLE_ENV) != "1":
             return {
-                "command": command,
+                "command": argv,
                 "return_code": None,
                 "stdout": "",
                 "stderr": (
-                    "Host terminal execution is disabled. Use an isolated "
-                    "runner, or explicitly opt in for trusted local development "
-                    f"with {self.ENABLE_ENV}=1."
+                    "Host terminal execution is disabled. Set "
+                    f"{self.HOST_ENABLE_ENV}=1 only for trusted local development."
                 ),
                 "success": False,
+                "backend": "host-disabled",
             }
-
-        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= self.MAX_TIMEOUT_SECONDS:
-            raise ValueError(
-                f"timeout must be an integer between 1 and {self.MAX_TIMEOUT_SECONDS} seconds."
-            )
-
-        if not self.workspace.exists() or not self.workspace.is_dir():
-            raise NotADirectoryError(
-                f"Terminal workspace is not an existing directory: {self.workspace}"
-            )
-
-        if isinstance(command, str):
-            argv = shlex.split(command, posix=(os.name != "nt"))
-        elif isinstance(command, list) and all(
-            isinstance(part, str) and part for part in command
-        ):
-            argv = command
-        else:
-            raise ValueError("command must be a non-empty string or list of arguments.")
-
-        if not argv:
-            raise ValueError("command cannot be empty.")
 
         try:
             result = subprocess.run(
@@ -104,6 +81,7 @@ class TerminalTool:
                 "stdout": result.stdout,
                 "stderr": result.stderr,
                 "success": result.returncode == 0,
+                "backend": "host",
             }
         except subprocess.TimeoutExpired:
             return {
@@ -112,4 +90,64 @@ class TerminalTool:
                 "stdout": "",
                 "stderr": f"Command timed out after {timeout} seconds.",
                 "success": False,
+                "backend": "host",
+            }
+
+    def run(self, command: str | list[str], timeout: int = 60) -> dict:
+        """Run argv in Vercel Sandbox by default; never silently fall back to host."""
+        self._check_capability(Capability.TERMINAL_EXECUTE)
+
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= self.MAX_TIMEOUT_SECONDS:
+            raise ValueError(
+                f"timeout must be an integer between 1 and {self.MAX_TIMEOUT_SECONDS} seconds."
+            )
+
+        if isinstance(command, str):
+            argv = shlex.split(command, posix=(os.name != "nt"))
+        elif isinstance(command, list) and all(
+            isinstance(part, str) and part for part in command
+        ):
+            argv = list(command)
+        else:
+            raise ValueError("command must be a non-empty string or list of arguments.")
+
+        if not argv:
+            raise ValueError("command cannot be empty.")
+        if not self.workspace.exists() or not self.workspace.is_dir():
+            raise NotADirectoryError(
+                f"Terminal workspace is not an existing directory: {self.workspace}"
+            )
+
+        backend = os.environ.get(self.BACKEND_ENV, "vercel").strip().lower()
+        if backend == "host":
+            return self._host_run(argv, timeout)
+        if backend != "vercel":
+            return {
+                "command": argv,
+                "return_code": None,
+                "stdout": "",
+                "stderr": f"Unsupported execution backend: {backend}",
+                "success": False,
+                "backend": backend,
+            }
+
+        allowed_domains = [
+            item.strip()
+            for item in os.environ.get(self.ALLOWED_DOMAINS_ENV, "").split(",")
+            if item.strip()
+        ]
+        try:
+            return VercelSandboxRunner(
+                workspace=str(self.workspace),
+                timeout=timeout,
+                allowed_domains=allowed_domains,
+            ).run(argv)
+        except Exception as exc:
+            return {
+                "command": argv,
+                "return_code": None,
+                "stdout": "",
+                "stderr": f"Vercel Sandbox execution failed: {exc}",
+                "success": False,
+                "backend": "vercel-sandbox",
             }
