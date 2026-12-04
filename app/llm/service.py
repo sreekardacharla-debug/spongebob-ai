@@ -22,6 +22,7 @@ class ModelService:
         self.gateway = ModelGateway(
             provider=router,
             identity=identity,
+            model_resource=f"model:{getattr(router, 'provider_name', 'custom')}",
         )
 
     def generate(
