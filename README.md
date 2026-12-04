@@ -9,9 +9,9 @@ SpongeBob AI is a cloud-first autonomous software-engineering assistant focused 
 - **Brain:** request understanding, progressive requirements analysis, decision history, architecture planning.
 - **Project awareness:** project and environment inspection before planning.
 - **Agent loop:** LangGraph orchestration for planning, implementation, validation, diagnosis, repair, restore, and snapshot promotion.
-- **Workspace safety:** project-bound filesystem operations and controlled terminal execution.
+- **Workspace safety:** project-bound filesystem operations, symlink traversal checks, and an opt-in host terminal adapter (not a sandbox).
 - **Recovery:** Last-Known-Good snapshots before implementation changes.
-- **CLI:** terminal-first user interface with persistent LangGraph thread state.
+- **CLI:** terminal-first user interface. The current graph checkpointer is in-memory and does not survive process restarts.
 
 ## Run
 
@@ -35,7 +35,7 @@ Run the complete verification suite:
 python scripts/verify_all.py
 ```
 
-The verifier checks the Python test suite, imports, security policy, filesystem isolation, snapshot recovery, decision history, LangGraph structure, CLI wiring, AWS authentication, and a live Qwen → Bedrock request.
+The verifier checks the Python test suite, imports, security policy, filesystem isolation, snapshot recovery, decision history, LangGraph structure, CLI wiring, AWS authentication, and a live Qwen → Bedrock request. The full verifier requires AWS credentials and a live Bedrock request; run the unit tests separately with `python -m pytest` when you do not want to make a live model call.
 
 ## AWS
 
