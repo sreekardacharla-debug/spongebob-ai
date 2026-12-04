@@ -86,6 +86,7 @@ def validation(state: AgentState):
     validation_results, validation_passed = validate_execution(
         project_root=state["project_root"],
         execution_results=state["execution_results"],
+        execution_errors=state["execution_errors"],
     )
     response = (
         "Implementation completed and validation passed."
