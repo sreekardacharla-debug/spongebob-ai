@@ -1,4 +1,7 @@
+import hashlib
 import json
+import re
+from pathlib import PurePosixPath
 
 from app.llm.service import ModelService
 from app.security.identity import Identity
@@ -54,14 +57,52 @@ def _extract_json(text: str) -> dict:
             ) from exc
 
 
-def _validate_operations(data: dict) -> list[dict]:
-    """
-    Validate operations returned by the model.
+PROTECTED_PARTS = {
+    ".git", ".aws", ".ssh", ".azure", ".gnupg", ".config",
+    ".venv", "venv", "node_modules", ".spongebob_snapshots",
+}
+PROTECTED_NAMES = {
+    ".env", ".npmrc", ".pypirc", ".netrc", "credentials",
+    "id_rsa", "id_ed25519",
+}
+PROTECTED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
+MAX_OPERATIONS = 50
+MAX_OPERATION_CONTENT = 1_000_000
+MAX_TOTAL_CONTENT = 8_000_000
 
-    Currently supported:
-    - create_file
-    - update_file
-    - create_directory
+
+def _safe_relative_path(path: str) -> str:
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("Every operation must contain a valid path.")
+    if "\\\\" in path or "\\x00" in path:
+        raise ValueError(f"Unsafe path syntax: {path}")
+    relative = PurePosixPath(path)
+    if relative.is_absolute() or any(
+        part in {"", ".", ".."} or ":" in part for part in relative.parts
+    ):
+        raise ValueError(f"Only safe project-relative paths are allowed: {path}")
+    lowered = [part.lower() for part in relative.parts]
+    if any(part in PROTECTED_PARTS for part in lowered):
+        raise PermissionError(f"Protected project path cannot be edited: {path}")
+    filename = relative.name.lower()
+    if (
+        filename in PROTECTED_NAMES
+        or filename.startswith(".env.")
+        or relative.suffix.lower() in PROTECTED_SUFFIXES
+    ):
+        raise PermissionError(f"Credential-like file cannot be edited: {path}")
+    return relative.as_posix()
+
+
+def _validate_operations(
+    data: dict,
+    architecture_plan: dict | None = None,
+) -> list[dict]:
+    """
+    Validate structured edits before performing any filesystem operation.
+
+    New files and updates are restricted to the matching architecture-plan
+    allow-list. Search/replace edits are exact and optionally hash-guarded.
     """
 
     if not isinstance(data, dict):
@@ -76,7 +117,19 @@ def _validate_operations(data: dict) -> list[dict]:
             "Implementation response must contain an operations list."
         )
 
+    if len(operations) > MAX_OPERATIONS:
+        raise ValueError(f"Implementation plan exceeds {MAX_OPERATIONS} operations.")
+
+    planned_create = set()
+    planned_modify = set()
+    if architecture_plan is not None:
+        for item in architecture_plan.get("files_to_create", []):
+            planned_create.add(_safe_relative_path(item))
+        for item in architecture_plan.get("files_to_modify", []):
+            planned_modify.add(_safe_relative_path(item))
+
     validated = []
+    total_content = 0
 
     for operation in operations:
 
@@ -92,6 +145,7 @@ def _validate_operations(data: dict) -> list[dict]:
             "create_file",
             "update_file",
             "create_directory",
+            "replace_text",
         }:
             raise ValueError(
                 f"Unsupported filesystem action: {action}"
@@ -114,35 +168,41 @@ def _validate_operations(data: dict) -> list[dict]:
                 f"Absolute paths are not allowed: {path}"
             )
 
-        if action in {
-            "create_file",
-            "update_file",
-        }:
-
-            content = operation.get("content")
-
-            if not isinstance(content, str):
-                raise ValueError(
-                    f"{action} requires string content: {path}"
-                )
-
-            validated.append(
-                {
-                    "action": action,
-                    "path": path,
-                    "content": content,
-                }
-            )
-
+        if action in {"create_file", "update_file"}:
+            new_content = operation.get("content")
+            if not isinstance(new_content, str):
+                raise ValueError(f"{action} requires string content: {path}")
+            total_content += len(new_content.encode("utf-8"))
+            if len(new_content.encode("utf-8")) > MAX_OPERATION_CONTENT:
+                raise ValueError(f"Content for {path} exceeds the per-file size limit.")
+            validated.append({
+                "action": action,
+                "path": path,
+                "content": new_content,
+                "expected_sha256": expected_sha256,
+            })
+        elif action == "replace_text":
+            old_text = operation.get("old_text")
+            new_text = operation.get("new_text")
+            if not isinstance(old_text, str) or not old_text:
+                raise ValueError(f"replace_text requires non-empty old_text: {path}")
+            if not isinstance(new_text, str) or old_text == new_text:
+                raise ValueError(f"replace_text requires different string new_text: {path}")
+            total_content += len((old_text + new_text).encode("utf-8"))
+            if total_content > MAX_TOTAL_CONTENT:
+                raise ValueError("Implementation plan exceeds the total content limit.")
+            validated.append({
+                "action": action,
+                "path": path,
+                "old_text": old_text,
+                "new_text": new_text,
+                "expected_sha256": expected_sha256,
+            })
         else:
+            validated.append({"action": action, "path": path})
 
-            validated.append(
-                {
-                    "action": action,
-                    "path": path,
-                }
-            )
-
+    if total_content > MAX_TOTAL_CONTENT:
+        raise ValueError("Implementation plan exceeds the total content limit.")
     return validated
 
 
@@ -232,14 +292,20 @@ OPERATION RULES
    - create_file
    - update_file
    - create_directory
+   - replace_text
 
 2. Use create_file when a new file needs to be created.
 
 3. Use update_file when an existing file needs to be modified.
 
-4. Use create_directory when a new directory needs to be created.
+4. Use create_directory when a new directory is required for a planned file.
+5. Use replace_text for small, localized edits. old_text must match exactly once.
+6. Copy expected_sha256 from the repo map for existing files whenever available.
+7. Never modify credential files, private keys, virtual environments, .git, or dependency caches.
+8. You may only create paths in files_to_create and modify paths in files_to_modify.
+9. A file not listed in the matching architecture-plan allow-list is forbidden.
 
-5. All paths must be relative paths.
+10. All paths must be relative paths.
 
 6. Never use absolute paths.
 
@@ -404,7 +470,8 @@ def create_implementation_plan(
     )
 
     operations = _validate_operations(
-        data
+        data,
+        architecture_plan=architecture_plan,
     )
 
     return {
@@ -439,8 +506,36 @@ def execute_implementation(
 
     results = []
     errors = []
+    operations = implementation["operations"]
 
-    for operation in implementation["operations"]:
+    # Preflight every operation before the first write. This prevents a
+    # malformed later operation from leaving a partially modified project.
+    try:
+        for operation in operations:
+            action = operation["action"]
+            path = operation["path"]
+            if action == "create_file":
+                try:
+                    filesystem.read_file(path)
+                except FileNotFoundError:
+                    continue
+                raise FileExistsError(f"Cannot create file because it already exists: {path}")
+            if action in {"update_file", "replace_text"}:
+                current = filesystem.read_file(path)
+                expected = operation.get("expected_sha256")
+                if expected and hashlib.sha256(current.encode("utf-8")).hexdigest().lower() != expected.lower():
+                    raise RuntimeError(f"File changed since planning; refusing stale edit: {path}")
+                if action == "replace_text" and current.count(operation["old_text"]) != 1:
+                    raise ValueError(f"replace_text source must occur exactly once: {path}")
+    except Exception as exc:
+        return [], [{
+            "action": "preflight",
+            "path": operation.get("path", ""),
+            "success": False,
+            "error": str(exc),
+        }]
+
+    for operation in operations:
 
         action = operation["action"]
         path = operation["path"]
@@ -449,21 +544,7 @@ def execute_implementation(
 
             if action == "create_file":
 
-                # CREATE means the file must not already exist.
-                try:
-                    filesystem.read_file(path)
-
-                    raise FileExistsError(
-                        f"Cannot create file because it already exists: {path}"
-                    )
-
-                except FileNotFoundError:
-                    pass
-
-                filesystem.write_file(
-                    path,
-                    operation["content"],
-                )
+                filesystem.write_file(path, operation["content"])
 
                 results.append(
                     {
@@ -487,16 +568,12 @@ def execute_implementation(
                     )
 
                 new_content = operation["content"]
-
-                filesystem.write_file(
-                    path,
-                    new_content,
-                )
-
+                expected = operation.get("expected_sha256")
+                if expected and hashlib.sha256(old_content.encode("utf-8")).hexdigest().lower() != expected.lower():
+                    raise RuntimeError(f"File changed since planning: {path}")
                 if old_content == new_content:
-                    raise ValueError(
-                        f"Update produced no content change: {path}"
-                    )
+                    raise ValueError(f"Update produced no content change: {path}")
+                filesystem.write_file(path, new_content)
 
                 results.append(
                     {
@@ -505,6 +582,22 @@ def execute_implementation(
                         "success": True,
                     }
                 )
+
+            elif action == "replace_text":
+                old_content = filesystem.read_file(path)
+                expected = operation.get("expected_sha256")
+                if expected and hashlib.sha256(old_content.encode("utf-8")).hexdigest().lower() != expected.lower():
+                    raise RuntimeError(f"File changed since planning: {path}")
+                source = operation["old_text"]
+                if old_content.count(source) != 1:
+                    raise ValueError(f"replace_text source must occur exactly once: {path}")
+                new_content = old_content.replace(source, operation["new_text"], 1)
+                filesystem.write_file(path, new_content)
+                results.append({
+                    "action": action,
+                    "path": path,
+                    "success": True,
+                })
 
             elif action == "create_directory":
 
