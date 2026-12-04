@@ -2,34 +2,26 @@ from pathlib import Path
 
 
 def validate_html_file(path: Path) -> tuple[bool, str]:
-    """
-    Perform basic validation on an HTML file.
-    """
-
+    """Perform basic structural validation on an HTML file."""
     try:
         content = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return False, "HTML file is not valid UTF-8 text."
+    except (OSError, UnicodeDecodeError) as exc:
+        return False, f"Unable to read HTML file: {exc}"
 
     if not content.strip():
         return False, "HTML file is empty."
 
     content_lower = content.lower()
-
-    if "<!doctype html>" not in content_lower:
-        return False, "Missing <!DOCTYPE html>."
-
-    if "<html" not in content_lower:
-        return False, "Missing <html> element."
-
-    if "<head" not in content_lower:
-        return False, "Missing <head> element."
-
-    if "<body" not in content_lower:
-        return False, "Missing <body> element."
-
-    if "</html>" not in content_lower:
-        return False, "Missing closing </html> tag."
+    required = (
+        ("<!doctype html>", "Missing <!DOCTYPE html>."),
+        ("<html", "Missing <html> element."),
+        ("<head", "Missing <head> element."),
+        ("<body", "Missing <body> element."),
+        ("</html>", "Missing closing </html> tag."),
+    )
+    for marker, message in required:
+        if marker not in content_lower:
+            return False, message
 
     return True, "Basic HTML structure is valid."
 
@@ -37,103 +29,95 @@ def validate_html_file(path: Path) -> tuple[bool, str]:
 def validate_execution(
     project_root: str,
     execution_results: list[dict],
+    execution_errors: list[dict] | None = None,
 ):
     """
-    Validate implementation results at the filesystem
-    and basic HTML-content level.
-    """
+    Validate every attempted operation.
 
+    Execution errors are failures, not omitted work. A run with no
+    successful operations and no errors is also rejected so an empty
+    model plan cannot be reported as a successful implementation.
+    """
     results = []
     validation_passed = True
-
     root = Path(project_root).resolve()
+    execution_errors = execution_errors or []
+
+    for error in execution_errors:
+        results.append({
+            "action": error.get("action"),
+            "path": error.get("path"),
+            "success": False,
+            "error": error.get("error", "Filesystem operation failed."),
+            "stage": "execution",
+        })
+        validation_passed = False
+
+    if not execution_results and not execution_errors:
+        return [{
+            "success": False,
+            "error": "No filesystem operations were executed.",
+            "stage": "execution",
+        }], False
 
     for operation in execution_results:
-
         action = operation.get("action")
         path = operation.get("path")
 
-        if not path:
+        if operation.get("success") is not True:
             results.append({
+                "action": action,
+                "path": path,
                 "success": False,
-                "error": "Operation has no path.",
+                "error": operation.get("error", "Operation was not successful."),
+                "stage": "execution",
             })
+            validation_passed = False
+            continue
 
+        if not isinstance(path, str) or not path.strip():
+            results.append({
+                "action": action,
+                "success": False,
+                "error": "Operation has no valid path.",
+                "stage": "validation",
+            })
             validation_passed = False
             continue
 
         target = (root / path).resolve()
-
-        # Security check
         try:
             target.relative_to(root)
-
         except ValueError:
             results.append({
                 "action": action,
                 "path": path,
                 "success": False,
                 "error": "Path is outside project workspace.",
+                "stage": "validation",
             })
-
             validation_passed = False
             continue
 
-        # ----------------------------------------
-        # FILE VALIDATION
-        # ----------------------------------------
-
-        if action in {
-            "create_file",
-            "update_file",
-        }:
-
-            valid = (
-                target.exists()
-                and target.is_file()
-                and target.stat().st_size > 0
-            )
-
-            error = None
-
+        if action in {"create_file", "update_file"}:
+            valid = target.exists() and target.is_file() and target.stat().st_size > 0
+            error = None if valid else "File is missing, not a regular file, or empty."
             if valid and target.suffix.lower() == ".html":
                 valid, error = validate_html_file(target)
-
-            results.append({
-                "action": action,
-                "path": path,
-                "success": valid,
-                "error": error,
-            })
-
-        # ----------------------------------------
-        # DIRECTORY VALIDATION
-        # ----------------------------------------
-
         elif action == "create_directory":
-
-            valid = (
-                target.exists()
-                and target.is_dir()
-            )
-
-            results.append({
-                "action": action,
-                "path": path,
-                "success": valid,
-                "error": None if valid else "Directory does not exist.",
-            })
-
+            valid = target.exists() and target.is_dir()
+            error = None if valid else "Directory does not exist."
         else:
             valid = False
+            error = "Unsupported validation action."
 
-            results.append({
-                "action": action,
-                "path": path,
-                "success": False,
-                "error": "Unsupported validation action.",
-            })
-
+        results.append({
+            "action": action,
+            "path": path,
+            "success": valid,
+            "error": error,
+            "stage": "validation",
+        })
         if not valid:
             validation_passed = False
 
