@@ -113,3 +113,87 @@ def test_validation_node_passes_execution_errors(monkeypatch):
 
     assert captured["execution_errors"][0]["path"] == "missing.txt"
     assert result["validation_passed"] is False
+
+
+def test_validation_runs_configured_sandbox_check(monkeypatch):
+    from app.agent import graph as graph_module
+
+    captured = {}
+    monkeypatch.setattr(
+        graph_module,
+        "validate_execution",
+        lambda **kwargs: ([{"success": True}], True),
+    )
+
+    class FakeTerminal:
+        def __init__(self, workspace):
+            captured["workspace"] = workspace
+
+        def run(self, command, timeout, setup_command=None):
+            captured["command"] = command
+            captured["timeout"] = timeout
+            captured["setup_command"] = setup_command
+            return {
+                "success": True,
+                "return_code": 0,
+                "stdout": "all tests passed",
+                "stderr": "",
+                "backend": "vercel-sandbox",
+                "files_changed": [],
+                "sync_conflicts": [],
+            }
+
+    monkeypatch.setattr(graph_module, "TerminalTool", FakeTerminal)
+    monkeypatch.setenv("SPONGEBOB_SANDBOX_CHECK_COMMAND", "python -m pytest -q")
+    monkeypatch.setenv("SPONGEBOB_SANDBOX_SETUP_COMMAND", "python -m pip install -r requirements.txt")
+    monkeypatch.setenv("SPONGEBOB_SANDBOX_TIMEOUT_SECONDS", "90")
+
+    result = graph_module.validation({
+        "project_root": "/tmp/project",
+        "execution_results": [{"action": "create_file", "path": "main.py", "success": True}],
+        "execution_errors": [],
+    })
+
+    assert captured == {
+        "workspace": "/tmp/project",
+        "command": "python -m pytest -q",
+        "timeout": 90,
+        "setup_command": "python -m pip install -r requirements.txt",
+    }
+    assert result["validation_passed"] is True
+    assert result["validation_results"][-1]["stage"] == "sandbox_command"
+
+
+def test_validation_fails_when_sandbox_check_fails(monkeypatch):
+    from app.agent import graph as graph_module
+
+    monkeypatch.setattr(
+        graph_module,
+        "validate_execution",
+        lambda **kwargs: ([{"success": True}], True),
+    )
+
+    class FailedTerminal:
+        def __init__(self, workspace):
+            pass
+
+        def run(self, command, timeout, setup_command=None):
+            return {
+                "success": False,
+                "return_code": 1,
+                "stderr": "test failure",
+                "backend": "vercel-sandbox",
+            }
+
+    monkeypatch.setattr(graph_module, "TerminalTool", FailedTerminal)
+    monkeypatch.setenv("SPONGEBOB_SANDBOX_CHECK_COMMAND", "python -m pytest -q")
+    monkeypatch.delenv("SPONGEBOB_SANDBOX_SETUP_COMMAND", raising=False)
+
+    result = graph_module.validation({
+        "project_root": "/tmp/project",
+        "execution_results": [{"action": "create_file", "path": "main.py", "success": True}],
+        "execution_errors": [],
+    })
+
+    assert result["validation_passed"] is False
+    assert result["validation_results"][-1]["success"] is False
