@@ -86,7 +86,9 @@ def _build_diffs(workspace, snapshot_path, execution_results):
             if path not in paths:
                 paths.append(path)
 
+    truncated = len(paths) > MAX_FILES
     paths = paths[:MAX_FILES]
+    reviewed_paths = []
     diffs = []
     total = 0
     for value in paths:
@@ -111,11 +113,13 @@ def _build_diffs(workspace, snapshot_path, execution_results):
             patch = f"New file or no textual diff available: {value}\n"
         size = len(patch.encode("utf-8"))
         if total + size > MAX_TOTAL_BYTES:
+            truncated = True
             break
         total += size
+        reviewed_paths.append(value)
         diffs.append({"path": value, "diff": patch})
 
-    return paths, diffs
+    return reviewed_paths, diffs, truncated
 
 
 def _extract_json(raw: str) -> dict:
@@ -151,7 +155,7 @@ def review_implementation(
             "review_provider": REVIEW_PROVIDER,
         }
 
-    changed_paths, diffs = _build_diffs(
+    changed_paths, diffs, review_truncated = _build_diffs(
         project_root, snapshot_path, execution_results
     )
     if not diffs:
@@ -242,10 +246,17 @@ Return ONLY JSON:
             "suggestion": suggestion[:2000],
         })
 
-    if approved and any(
-        issue["severity"] in {"high", "critical"} for issue in validated
-    ):
+    severity_rank = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+    issue_severity = max(
+        (severity_rank[item["severity"]] for item in validated),
+        default=0,
+    )
+    if approved and issue_severity >= severity_rank["high"]:
         raise ValueError("Reviewer approved a patch while reporting a high/critical issue.")
+    if not approved and issue_severity < severity_rank["high"]:
+        raise ValueError("Reviewer rejected a patch without a high/critical issue.")
+    if issue_severity > severity_rank[severity]:
+        raise ValueError("Review summary severity is lower than an individual issue.")
 
     return {
         "status": "completed",
@@ -254,5 +265,6 @@ Return ONLY JSON:
         "summary": summary[:4000],
         "issues": validated,
         "reviewed_files": changed_paths,
+        "review_truncated": review_truncated,
         "review_provider": REVIEW_PROVIDER,
     }
