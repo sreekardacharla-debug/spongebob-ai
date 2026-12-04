@@ -98,108 +98,78 @@ def _validate_operations(
     data: dict,
     architecture_plan: dict | None = None,
 ) -> list[dict]:
-    """
-    Validate structured edits before performing any filesystem operation.
-
-    New files and updates are restricted to the matching architecture-plan
-    allow-list. Search/replace edits are exact and optionally hash-guarded.
-    """
-
+    """Validate all proposed edits before any filesystem mutation."""
     if not isinstance(data, dict):
-        raise ValueError(
-            "Implementation response must be a JSON object."
-        )
-
+        raise ValueError("Implementation response must be a JSON object.")
     operations = data.get("operations")
-
     if not isinstance(operations, list):
-        raise ValueError(
-            "Implementation response must contain an operations list."
-        )
-
+        raise ValueError("Implementation response must contain an operations list.")
     if len(operations) > MAX_OPERATIONS:
         raise ValueError(f"Implementation plan exceeds {MAX_OPERATIONS} operations.")
 
-    planned_create = set()
-    planned_modify = set()
+    planned_create: set[str] = set()
+    planned_modify: set[str] = set()
     if architecture_plan is not None:
-        for item in architecture_plan.get("files_to_create", []):
-            planned_create.add(_safe_relative_path(item))
-        for item in architecture_plan.get("files_to_modify", []):
-            planned_modify.add(_safe_relative_path(item))
+        create_paths = architecture_plan.get("files_to_create", [])
+        modify_paths = architecture_plan.get("files_to_modify", [])
+        if not isinstance(create_paths, list) or not isinstance(modify_paths, list):
+            raise ValueError("Architecture plan file allow-lists must be arrays.")
+        planned_create = {_safe_relative_path(item) for item in create_paths}
+        planned_modify = {_safe_relative_path(item) for item in modify_paths}
 
     validated = []
     total_content = 0
-
     for operation in operations:
-
         if not isinstance(operation, dict):
-            raise ValueError(
-                "Each operation must be an object."
-            )
-
+            raise ValueError("Each operation must be an object.")
         action = operation.get("action")
-        path = operation.get("path")
+        if action not in {"create_file", "update_file", "create_directory", "replace_text"}:
+            raise ValueError(f"Unsupported filesystem action: {action}")
 
-        if action not in {
-            "create_file",
-            "update_file",
-            "create_directory",
-            "replace_text",
-        }:
-            raise ValueError(
-                f"Unsupported filesystem action: {action}"
-            )
+        path = _safe_relative_path(operation.get("path"))
+        if architecture_plan is not None:
+            if action == "create_file" and path not in planned_create:
+                raise PermissionError(f"File is not approved for creation by the architecture plan: {path}")
+            if action in {"update_file", "replace_text"} and path not in planned_modify:
+                raise PermissionError(f"File is not approved for modification by the architecture plan: {path}")
+            if action == "create_directory" and not any(
+                item.startswith(path.rstrip("/") + "/")
+                for item in planned_create | planned_modify
+            ):
+                raise PermissionError(f"Directory is not required by the architecture plan: {path}")
 
-        if not isinstance(path, str) or not path.strip():
-            raise ValueError(
-                "Every operation must contain a valid path."
-            )
+        expected = operation.get("expected_sha256")
+        if expected is not None and (
+            not isinstance(expected, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{64}", expected)
+        ):
+            raise ValueError(f"expected_sha256 must be a SHA-256 hex digest: {path}")
 
-        # Reject absolute paths.
-        if path.startswith("/") or path.startswith("\\"):
-            raise ValueError(
-                f"Absolute paths are not allowed: {path}"
-            )
-
-        # Reject Windows drive paths such as C:\...
-        if len(path) >= 2 and path[1] == ":":
-            raise ValueError(
-                f"Absolute paths are not allowed: {path}"
-            )
-
+        clean = {"action": action, "path": path}
         if action in {"create_file", "update_file"}:
-            new_content = operation.get("content")
-            if not isinstance(new_content, str):
+            value = operation.get("content")
+            if not isinstance(value, str):
                 raise ValueError(f"{action} requires string content: {path}")
-            total_content += len(new_content.encode("utf-8"))
-            if len(new_content.encode("utf-8")) > MAX_OPERATION_CONTENT:
-                raise ValueError(f"Content for {path} exceeds the per-file size limit.")
-            validated.append({
-                "action": action,
-                "path": path,
-                "content": new_content,
-                "expected_sha256": expected_sha256,
-            })
+            byte_count = len(value.encode("utf-8"))
+            if byte_count > MAX_OPERATION_CONTENT:
+                raise ValueError(f"Content for {path} exceeds the per-file limit.")
+            total_content += byte_count
+            clean["content"] = value
+            if action == "update_file":
+                clean["expected_sha256"] = expected
         elif action == "replace_text":
-            old_text = operation.get("old_text")
-            new_text = operation.get("new_text")
+            old_text, new_text = operation.get("old_text"), operation.get("new_text")
             if not isinstance(old_text, str) or not old_text:
                 raise ValueError(f"replace_text requires non-empty old_text: {path}")
             if not isinstance(new_text, str) or old_text == new_text:
                 raise ValueError(f"replace_text requires different string new_text: {path}")
             total_content += len((old_text + new_text).encode("utf-8"))
-            if total_content > MAX_TOTAL_CONTENT:
-                raise ValueError("Implementation plan exceeds the total content limit.")
-            validated.append({
-                "action": action,
-                "path": path,
+            clean.update({
                 "old_text": old_text,
                 "new_text": new_text,
-                "expected_sha256": expected_sha256,
+                "expected_sha256": expected,
             })
-        else:
-            validated.append({"action": action, "path": path})
+        validated.append(clean)
 
     if total_content > MAX_TOTAL_CONTENT:
         raise ValueError("Implementation plan exceeds the total content limit.")
