@@ -45,8 +45,10 @@ def analyze_requirements(
     inferences: dict | None = None,
     unknowns: list | None = None,
     blocking_unknowns: list | None = None,
+    history: DecisionHistory | None = None,
 ) -> dict:
 
+    decision_history_for_request = history if history is not None else decision_history
     user_facts = user_facts or {}
     delegated_decisions = delegated_decisions or []
     inferences = inferences or {}
@@ -224,28 +226,28 @@ Use exactly this structure:
             next_question = ""
 
     for decision, value in result.get("user_facts", {}).items():
-        decision_history.add(
+        decision_history_for_request.add(
             decision=decision,
             value=str(value),
             source="user",
         )
 
     for decision in result.get("delegated_decisions", []):
-        decision_history.add(
+        decision_history_for_request.add(
             decision=str(decision),
             value="delegated to SpongeBob",
             source="user_delegated",
         )
 
     for decision, value in result.get("inferences", {}).items():
-        decision_history.add(
+        decision_history_for_request.add(
             decision=decision,
             value=str(value),
             source="inferred",
         )
 
     for decision, value in result.get("requirements", {}).items():
-        decision_history.add(
+        decision_history_for_request.add(
             decision=decision,
             value=str(value),
             source="requirement",
