@@ -19,6 +19,11 @@ IGNORED_DIRS = {
     ".ruff_cache",
     ".tox",
     ".spongebob_snapshots",
+    ".aws",
+    ".ssh",
+    ".azure",
+    ".gnupg",
+    ".config",
 }
 IGNORED_FILES = {
     ".env",
@@ -52,8 +57,12 @@ def _is_ignored(relative: PurePosixPath) -> bool:
 
 def _safe_relative(value: str) -> PurePosixPath:
     path = PurePosixPath(value)
-    if path.is_absolute() or not path.parts or any(
-        part in {"", ".", ".."} for part in path.parts
+    if (
+        path.is_absolute()
+        or not path.parts
+        or "\\\\" in value
+        or "\\x00" in value
+        or any(part in {"", ".", ".."} or ":" in part for part in path.parts)
     ):
         raise ValueError(f"Unsafe sandbox-relative path: {value}")
     return path
@@ -106,7 +115,15 @@ class VercelSandboxRunner:
         domains = {}
         for domain in self.allowed_domains:
             normalized = domain.strip().lower()
-            if not DOMAIN_RE.fullmatch(normalized):
+            wildcard = normalized.startswith("*.")
+            hostname = normalized[2:] if wildcard else normalized
+            labels = hostname.split(".")
+            valid_labels = all(
+                1 <= len(label) <= 63
+                and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+                for label in labels
+            )
+            if not DOMAIN_RE.fullmatch(normalized) or not valid_labels:
                 raise ValueError(f"Invalid sandbox egress domain: {domain}")
             domains[normalized] = ()
         return policy_type.custom(allow=domains)
