@@ -12,6 +12,7 @@ def test_graph_contains_expected_nodes():
         "requirements",
         "planner",
         "implementation",
+        "review",
         "validation",
         "diagnosis",
         "fix_planner",
@@ -197,3 +198,116 @@ def test_validation_fails_when_sandbox_check_fails(monkeypatch):
 
     assert result["validation_passed"] is False
     assert result["validation_results"][-1]["success"] is False
+
+
+
+def test_review_node_can_be_disabled(monkeypatch):
+    from app.agent import graph as graph_module
+
+    monkeypatch.setenv("SPONGEBOB_ENABLE_CODE_REVIEW", "0")
+    result = graph_module.review({
+        "user_input": "Build a small application",
+        "architecture_plan": {},
+        "project_root": "/tmp/project",
+        "snapshot_path": "/tmp/snapshot",
+        "execution_results": [],
+        "execution_errors": [],
+    })
+
+    assert result["review_results"]["status"] == "skipped"
+    assert result["review_results"]["approved"] is True
+
+
+def test_review_node_calls_reviewer(monkeypatch):
+    from app.agent import graph as graph_module
+
+    captured = {}
+    monkeypatch.setenv("SPONGEBOB_ENABLE_CODE_REVIEW", "1")
+
+    def fake_review(**kwargs):
+        captured.update(kwargs)
+        return {
+            "status": "completed",
+            "approved": False,
+            "severity": "high",
+            "summary": "A security issue needs correction.",
+            "issues": [{"file": "app.py", "severity": "high", "description": "Unsafe path", "suggestion": "Validate it"}],
+        }
+
+    monkeypatch.setattr(graph_module, "review_implementation", fake_review)
+    result = graph_module.review({
+        "user_input": "Build a small application",
+        "architecture_plan": {"files_to_modify": ["app.py"]},
+        "project_root": "/tmp/project",
+        "snapshot_path": "/tmp/snapshot",
+        "execution_results": [{"action": "update_file", "path": "app.py", "success": True}],
+        "execution_errors": [],
+    })
+
+    assert captured["execution_results"][0]["path"] == "app.py"
+    assert result["review_results"]["approved"] is False
+
+
+def test_validation_fails_on_unapproved_independent_review(monkeypatch):
+    from app.agent import graph as graph_module
+
+    monkeypatch.setattr(
+        graph_module,
+        "validate_execution",
+        lambda **kwargs: ([{"success": True}], True),
+    )
+    monkeypatch.delenv("SPONGEBOB_SANDBOX_CHECK_COMMAND", raising=False)
+
+    result = graph_module.validation({
+        "project_root": "/tmp/project",
+        "execution_results": [{"action": "update_file", "path": "app.py", "success": True}],
+        "execution_errors": [],
+        "review_results": {
+            "status": "completed",
+            "approved": False,
+            "severity": "critical",
+            "summary": "Critical issue",
+            "issues": [{"file": "app.py", "severity": "critical", "description": "Issue", "suggestion": "Fix"}],
+            "reviewed_files": ["app.py"],
+            "review_provider": "qwen",
+        },
+    })
+
+    assert result["validation_passed"] is False
+    assert result["validation_results"][-1]["stage"] == "independent_code_review"
+
+
+def test_review_error_is_non_blocking_unless_required(monkeypatch):
+    from app.agent import graph as graph_module
+
+    monkeypatch.setattr(
+        graph_module,
+        "validate_execution",
+        lambda **kwargs: ([{"success": True}], True),
+    )
+    monkeypatch.delenv("SPONGEBOB_SANDBOX_CHECK_COMMAND", raising=False)
+    monkeypatch.setenv("SPONGEBOB_REQUIRE_CODE_REVIEW", "0")
+    result = graph_module.validation({
+        "project_root": "/tmp/project",
+        "execution_results": [{"action": "update_file", "path": "app.py", "success": True}],
+        "execution_errors": [],
+        "review_results": {
+            "status": "error",
+            "summary": "review timed out",
+            "issues": [],
+        },
+    })
+    assert result["validation_passed"] is True
+
+    monkeypatch.setenv("SPONGEBOB_REQUIRE_CODE_REVIEW", "1")
+    required_result = graph_module.validation({
+        "project_root": "/tmp/project",
+        "execution_results": [{"action": "update_file", "path": "app.py", "success": True}],
+        "execution_errors": [],
+        "review_results": {
+            "status": "error",
+            "summary": "review timed out",
+            "issues": [],
+        },
+    })
+    assert required_result["validation_passed"] is False
