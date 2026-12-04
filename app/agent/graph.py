@@ -13,6 +13,7 @@ from app.agent.diagnosis import diagnose_failure
 from app.agent.fix import create_fix_plan
 from app.agent.fix_executor import execute_fix_plan
 from app.project.inspector import inspect_project
+from app.project.repo_map import build_repo_map
 from app.project.environment import inspect_environment
 from app.project.snapshot import ProjectSnapshot
 from app.tools.terminal import TerminalTool
@@ -50,6 +51,7 @@ def route_after_requirements(state: AgentState):
 
 def planner(state: AgentState):
     project_context = inspect_project(state["project_root"])
+    project_context["repo_map"] = build_repo_map(state["project_root"])
     environment_context = inspect_environment()
     architecture_plan = create_architecture_plan(
         goal=state["goal"],
