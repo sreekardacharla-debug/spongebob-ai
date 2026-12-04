@@ -74,7 +74,7 @@ MAX_TOTAL_CONTENT = 8_000_000
 def _safe_relative_path(path: str) -> str:
     if not isinstance(path, str) or not path.strip():
         raise ValueError("Every operation must contain a valid path.")
-    if "\\\\" in path or "\\x00" in path:
+    if "\\" in path or "\x00" in path:
         raise ValueError(f"Unsafe path syntax: {path}")
     relative = PurePosixPath(path)
     if relative.is_absolute() or any(
@@ -268,16 +268,14 @@ OPERATION RULES
 
 3. Use update_file when an existing file needs to be modified.
 
-4. Use create_directory when a new directory is required for a planned file.
-5. Use replace_text for small, localized edits. old_text must match exactly once.
-6. Copy expected_sha256 from the repo map for existing files whenever available.
-7. Never modify credential files, private keys, virtual environments, .git, or dependency caches.
+4. Use create_directory only for a parent directory required by a planned file.
+5. Use replace_text for small localized edits. The old_text must match exactly once.
+6. Copy expected_sha256 from the repository map for existing files whenever available.
+7. Never modify credentials, private keys, virtual environments, .git, or dependency caches.
 8. You may only create paths in files_to_create and modify paths in files_to_modify.
-9. A file not listed in the matching architecture-plan allow-list is forbidden.
-
-10. All paths must be relative paths.
-
-6. Never use absolute paths.
+9. A file not in the matching architecture-plan allow-list is forbidden.
+10. Keep edits minimal. Prefer replace_text for small changes and update_file only when a full rewrite is necessary.
+11. All paths must be safe project-relative paths; never use absolute paths or traversal.
 
 7. Respect the CURRENT PROJECT CONTEXT.
 
