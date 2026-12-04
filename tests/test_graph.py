@@ -42,19 +42,16 @@ def test_initial_success_does_not_require_snapshot_promotion():
     ) == "finish"
 
 
-def test_requirements_node_returns_decision_history(monkeypatch):
+def test_requirements_node_restores_thread_scoped_decision_history(monkeypatch):
     from app.agent import graph as graph_module
-    from app.brain import requirements as requirements_module
 
-    requirements_module.reset_decision_history()
-    requirements_module.decision_history.add(
-        "frontend", "React", source="user"
-    )
+    captured = {}
 
-    monkeypatch.setattr(
-        graph_module,
-        "analyze_requirements",
-        lambda **kwargs: {
+    def fake_analyze(**kwargs):
+        history = kwargs["history"]
+        captured["initial"] = history.all()
+        history.add("backend", "FastAPI", source="user")
+        return {
             "goal": "Build app",
             "user_facts": {},
             "delegated_decisions": [],
@@ -66,9 +63,9 @@ def test_requirements_node_returns_decision_history(monkeypatch):
             "next_question": "",
             "requirements": {},
             "reasoning": "Enough information.",
-        },
-    )
+        }
 
+    monkeypatch.setattr(graph_module, "analyze_requirements", fake_analyze)
     state = {
         "user_input": "Build an app",
         "project_type": "web_application",
@@ -78,16 +75,67 @@ def test_requirements_node_returns_decision_history(monkeypatch):
         "inferences": {},
         "unknowns": [],
         "blocking_unknowns": [],
-        "decision_history": [],
+        "decision_history": [{
+            "decision": "frontend",
+            "value": "React",
+            "source": "user",
+            "timestamp": "2026-01-01T00:00:00",
+        }],
     }
 
     result = graph_module.requirements(state)
 
-    assert len(result["decision_history"]) == 1
-    assert result["decision_history"][0]["decision"] == "frontend"
-    assert result["decision_history"][0]["value"] == "React"
+    assert captured["initial"][0]["decision"] == "frontend"
+    assert [item["decision"] for item in result["decision_history"]] == [
+        "frontend", "backend"
+    ]
 
-    requirements_module.reset_decision_history()
+
+def test_requirements_history_is_not_shared_between_graph_threads(monkeypatch):
+    from app.agent import graph as graph_module
+
+    histories = []
+
+    def fake_analyze(**kwargs):
+        history = kwargs["history"]
+        histories.append(history)
+        history.add("backend", "FastAPI", source="user")
+        return {
+            "goal": "Build app",
+            "user_facts": {},
+            "delegated_decisions": [],
+            "inferences": {},
+            "unknowns": [],
+            "blocking_unknowns": [],
+            "action": "CONTINUE_PLANNING",
+            "requirements_complete": True,
+            "next_question": "",
+            "requirements": {},
+            "reasoning": "Enough information.",
+        }
+
+    monkeypatch.setattr(graph_module, "analyze_requirements", fake_analyze)
+    base = {
+        "user_input": "Build an app",
+        "project_type": "web_application",
+        "requirements": {},
+        "user_facts": {},
+        "delegated_decisions": [],
+        "inferences": {},
+        "unknowns": [],
+        "blocking_unknowns": [],
+    }
+    first = graph_module.requirements({**base, "decision_history": []})
+    second = graph_module.requirements({**base, "decision_history": [{
+        "decision": "frontend",
+        "value": "Vue",
+        "source": "user",
+        "timestamp": "2026-01-01T00:00:00",
+    }]})
+
+    assert histories[0] is not histories[1]
+    assert [x["decision"] for x in first["decision_history"]] == ["backend"]
+    assert [x["decision"] for x in second["decision_history"]] == ["frontend", "backend"]
 
 
 def test_validation_node_passes_execution_errors(monkeypatch):
