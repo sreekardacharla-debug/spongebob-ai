@@ -7,3 +7,4 @@ langchain
 langgraph
 langsmith
 snowflake-connector-python
+pytest
