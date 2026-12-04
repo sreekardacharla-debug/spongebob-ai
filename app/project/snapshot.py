@@ -1,5 +1,7 @@
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
+import os
 import shutil
 import tempfile
 
@@ -7,14 +9,45 @@ import tempfile
 class ProjectSnapshot:
     """Create and restore Last-Known-Good project snapshots."""
 
-    EXCLUDED_NAMES = {
+    EXCLUDED_DIR_NAMES = {
         ".git",
         ".venv",
+        "venv",
+        "env",
         "node_modules",
         "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
         ".spongebob_snapshots",
-        ".env",
+        ".aws",
+        ".ssh",
+        ".azure",
+        ".gnupg",
+        ".config",
+        ".kube",
+        ".docker",
+        ".npm",
     }
+    EXCLUDED_FILE_NAMES = {
+        ".env",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        "credentials",
+        "id_rsa",
+        "id_ed25519",
+    }
+    EXCLUDED_GLOBS = {
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "*.p12",
+        "*.pfx",
+    }
+    EXCLUDED_NAMES = EXCLUDED_DIR_NAMES | EXCLUDED_FILE_NAMES
+    EXCLUDED_PATTERNS = EXCLUDED_NAMES | EXCLUDED_GLOBS
 
     def __init__(self, project_root: str):
         self.project_root = Path(project_root).expanduser().resolve()
@@ -29,8 +62,22 @@ class ProjectSnapshot:
         except ValueError:
             return False
 
+    @classmethod
+    def _is_excluded(cls, name: str) -> bool:
+        return (
+            name in cls.EXCLUDED_NAMES
+            or any(fnmatchcase(name, pattern) for pattern in cls.EXCLUDED_GLOBS)
+        )
+
+    @staticmethod
+    def _remove_path(path: Path) -> None:
+        if path.is_symlink() or not path.is_dir():
+            path.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(path)
+
     def create(self) -> str:
-        """Create a snapshot, preserving symlinks rather than following them."""
+        """Create a snapshot without copying secrets, caches, or dependency trees."""
         if not self.project_root.exists():
             raise FileNotFoundError("Project directory does not exist.")
         if not self.project_root.is_dir():
@@ -44,7 +91,7 @@ class ProjectSnapshot:
             self.project_root,
             snapshot_path,
             symlinks=True,
-            ignore=shutil.ignore_patterns(*self.EXCLUDED_NAMES),
+            ignore=shutil.ignore_patterns(*self.EXCLUDED_PATTERNS),
         )
         return str(snapshot_path)
 
@@ -61,11 +108,58 @@ class ProjectSnapshot:
         else:
             shutil.copy2(source, destination, follow_symlinks=False)
 
+    def _remove_excluded_from_staging(self, staging: Path) -> None:
+        """Strip private material from older snapshots before restoring them."""
+        for current, dirs, files in os.walk(staging, topdown=True, followlinks=False):
+            current_path = Path(current)
+            for name in list(dirs):
+                if self._is_excluded(name):
+                    self._remove_path(current_path / name)
+                    dirs.remove(name)
+            for name in files:
+                if self._is_excluded(name):
+                    self._remove_path(current_path / name)
+
+    def _preserve_current_excluded(self, staging: Path) -> None:
+        """Carry forward excluded local files/directories at every depth."""
+        if not self.project_root.exists():
+            return
+
+        for current, dirs, files in os.walk(
+            self.project_root,
+            topdown=True,
+            followlinks=False,
+        ):
+            current_path = Path(current)
+            relative_dir = current_path.relative_to(self.project_root)
+
+            for name in list(dirs):
+                source = current_path / name
+                if self._is_excluded(name):
+                    relative = relative_dir / name
+                    destination = staging / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if destination.exists() or destination.is_symlink():
+                        self._remove_path(destination)
+                    self._copy_entry(source, destination)
+                    dirs.remove(name)
+
+            for name in files:
+                if not self._is_excluded(name):
+                    continue
+                source = current_path / name
+                relative = relative_dir / name
+                destination = staging / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.exists() or destination.is_symlink():
+                    self._remove_path(destination)
+                self._copy_entry(source, destination)
+
     def restore(self, snapshot_path: str) -> None:
         """
-        Restore tracked project content while retaining excluded local data.
+        Restore project code while preserving current local-only data.
 
-        The replacement is staged beside the project and swapped into place.
+        A replacement is staged beside the project and swapped into place.
         If the swap fails, the original directory is put back.
         """
         snapshot = Path(snapshot_path).expanduser().resolve()
@@ -89,20 +183,9 @@ class ProjectSnapshot:
 
         try:
             shutil.copytree(snapshot, staging, dirs_exist_ok=True, symlinks=True)
-
-            # These directories/files are deliberately omitted from snapshots.
-            # Keep the current versions rather than deleting them during restore.
-            if self.project_root.exists():
-                for name in self.EXCLUDED_NAMES:
-                    source = self.project_root / name
-                    destination = staging / name
-                    if source.exists() or source.is_symlink():
-                        if destination.exists() or destination.is_symlink():
-                            if destination.is_dir() and not destination.is_symlink():
-                                shutil.rmtree(destination)
-                            else:
-                                destination.unlink()
-                        self._copy_entry(source, destination)
+            # Older snapshots may contain secrets excluded by newer versions.
+            self._remove_excluded_from_staging(staging)
+            self._preserve_current_excluded(staging)
 
             if self.project_root.exists():
                 backup = Path(tempfile.mkdtemp(
@@ -127,7 +210,7 @@ class ProjectSnapshot:
             if staging.exists():
                 shutil.rmtree(staging)
             if backup is not None and backup.exists():
-                # A backup is retained if rollback itself could not complete.
+                # Keep backup if rollback itself could not complete.
                 pass
 
     def list_snapshots(self) -> list[str]:
