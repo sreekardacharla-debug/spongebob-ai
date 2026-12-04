@@ -15,7 +15,7 @@ def test_reviewer_builds_diff_only_for_successful_changed_files(tmp_path):
     (workspace / "ignored.py").write_text("private unrelated source\n", encoding="utf-8")
     (workspace / ".env").write_text("TOKEN=secret\n", encoding="utf-8")
 
-    paths, diffs = reviewer._build_diffs(
+    paths, diffs, truncated = reviewer._build_diffs(
         str(workspace),
         str(snapshot),
         [
@@ -25,6 +25,7 @@ def test_reviewer_builds_diff_only_for_successful_changed_files(tmp_path):
     )
 
     assert paths == ["main.py"]
+    assert truncated is False
     assert len(diffs) == 1
     assert "-value = 1" in diffs[0]["diff"]
     assert "+value = 2" in diffs[0]["diff"]
@@ -125,3 +126,26 @@ def test_review_skips_when_execution_has_errors(tmp_path, monkeypatch):
         execution_errors=[{"path": "app.py", "error": "write failed"}],
     )
     assert result["status"] == "skipped"
+
+
+
+def test_reviewer_marks_review_coverage_truncated(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    snapshot = tmp_path / "snapshot"
+    workspace.mkdir()
+    snapshot.mkdir()
+    for name in ("a.py", "b.py"):
+        (workspace / name).write_text("print('new')\n", encoding="utf-8")
+
+    monkeypatch.setattr(reviewer, "MAX_FILES", 1)
+    paths, diffs, truncated = reviewer._build_diffs(
+        str(workspace),
+        str(snapshot),
+        [
+            {"action": "create_file", "path": "a.py", "success": True},
+            {"action": "create_file", "path": "b.py", "success": True},
+        ],
+    )
+    assert paths == ["a.py"]
+    assert len(diffs) == 1
+    assert truncated is True
