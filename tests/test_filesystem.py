@@ -236,7 +236,6 @@ def test_symlink_escape_is_blocked(tmp_path):
     try:
         link.symlink_to(outside)
     except (OSError, NotImplementedError):
-        import pytest
         pytest.skip("Symlink creation is not available on this platform.")
 
     filesystem = FileSystemTool(
