@@ -6,3 +6,6 @@ __pycache__/
 .vscode/
 datasets/
 *.swp
+.env.*
+!.env.example
+.spongebob_snapshots/
