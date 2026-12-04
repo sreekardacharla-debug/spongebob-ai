@@ -14,7 +14,9 @@ def main() -> int:
     load_dotenv(".env", override=False)
     load_dotenv(".env.local", override=False)
 
-    workspace = ProjectWorkspace().get_path()
+    project_workspace = ProjectWorkspace()
+    project_workspace.create()
+    workspace = project_workspace.get_path()
     result = TerminalTool(workspace).run(
         ["python3", "-c", "print('spongebob-vercel-sandbox-ok')"],
         timeout=60,
