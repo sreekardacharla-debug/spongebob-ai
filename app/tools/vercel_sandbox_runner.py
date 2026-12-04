@@ -60,8 +60,8 @@ def _safe_relative(value: str) -> PurePosixPath:
     if (
         path.is_absolute()
         or not path.parts
-        or "\\\\" in value
-        or "\\x00" in value
+        or "\\" in value
+        or "\x00" in value
         or any(part in {"", ".", ".."} or ":" in part for part in path.parts)
     ):
         raise ValueError(f"Unsafe sandbox-relative path: {value}")
