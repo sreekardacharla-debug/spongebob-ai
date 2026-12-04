@@ -5,7 +5,6 @@ from pathlib import Path
 from dotenv import load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from app.agent.graph import build_graph
 from app.core.startup import resolve_project_root
 
 
@@ -79,6 +78,11 @@ def _run_loop(graph, project_root: str) -> None:
 def main() -> None:
     load_dotenv(".env", override=False)
     load_dotenv(".env.local", override=False)
+
+    # Import the graph only after dotenv loading: its specialist modules
+    # construct their model routers during import.
+    from app.agent.graph import build_graph
+
     project_root = resolve_project_root()
     data_dir = Path.home() / ".spongebob-ai"
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
