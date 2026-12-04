@@ -87,3 +87,29 @@ def test_requirements_node_returns_decision_history(monkeypatch):
     assert result["decision_history"][0]["value"] == "React"
 
     requirements_module.reset_decision_history()
+
+
+def test_validation_node_passes_execution_errors(monkeypatch):
+    from app.agent import graph as graph_module
+
+    captured = {}
+
+    def fake_validate(**kwargs):
+        captured.update(kwargs)
+        return ([{"success": False, "error": "failed operation"}], False)
+
+    monkeypatch.setattr(graph_module, "validate_execution", fake_validate)
+
+    result = graph_module.validation({
+        "project_root": "/tmp/project",
+        "execution_results": [],
+        "execution_errors": [{
+            "action": "create_file",
+            "path": "missing.txt",
+            "success": False,
+            "error": "permission denied",
+        }],
+    })
+
+    assert captured["execution_errors"][0]["path"] == "missing.txt"
+    assert result["validation_passed"] is False
